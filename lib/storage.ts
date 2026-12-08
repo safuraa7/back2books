@@ -43,6 +43,7 @@ export async function persistFile(id: string, name: string, data: Buffer, conten
         "x-content-type": contentType || "application/octet-stream",
         "x-add-random-suffix": "0",
         "x-cache-control-max-age": "31536000",
+        "x-vercel-blob-access": "private",
       },
       body: new Uint8Array(data),
     });
@@ -72,7 +73,13 @@ export async function readStoredFile(file: { storagePath?: string; storageUrl?: 
   try {
     if (file.storagePath) return await fs.readFile(file.storagePath);
     if (file.storageUrl) {
-      const res = await fetch(file.storageUrl, { cache: "no-store" });
+      // Private Vercel Blob stores require the read-write token, even for
+      // server-side reads of the URL returned by an upload.
+      const headers: Record<string, string> = {};
+      if (BLOB_TOKEN && /(^|\.)blob\.vercel-storage\.com$/.test(new URL(file.storageUrl).hostname)) {
+        headers.authorization = `Bearer ${BLOB_TOKEN}`;
+      }
+      const res = await fetch(file.storageUrl, { cache: "no-store", headers });
       if (!res.ok) return null;
       return Buffer.from(await res.arrayBuffer());
     }

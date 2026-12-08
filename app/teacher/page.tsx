@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Card, Button, Badge } from "@/components/ui";
 import { SpeakButton } from "@/components/SpeakButton";
 import { useSettings } from "@/lib/settings";
@@ -11,8 +11,22 @@ import { SUBJECTS } from "@/lib/content";
 
 interface Msg { role: "user" | "teacher"; text: string; citations?: { documentTitle?: string; chapter?: string; page?: string }[]; grounded?: boolean; uncertainty?: string; }
 
+const noopSubscribe = () => () => {};
+
+function parseQuestionAnswer(text: string): { question: string; answer: string; marks: number } | null {
+  const q = text.match(/question\s*[:\-]\s*([\s\S]*?)(?=\n\s*(?:my\s+)?answer\s*[:\-])/i);
+  const a = text.match(/(?:my\s+)?answer\s*[:\-]\s*([\s\S]*)/i);
+  if (!q?.[1].trim() || !a?.[1].trim()) return null;
+  const marksMatch = text.match(/(\d+)\s*marks?/i);
+  const marks = Math.min(10, Math.max(1, marksMatch ? parseInt(marksMatch[1], 10) : 2));
+  return { question: q[1].trim().slice(0, 2000), answer: a[1].trim().slice(0, 4000), marks };
+}
+
 export default function TeacherPage() {
   const { settings, t } = useSettings();
+  // Server snapshot is always false; after hydration the real capability is
+  // read in the browser, so the mic button never causes a mismatch.
+  const voiceAvailable = useSyncExternalStore(noopSubscribe, sttAvailable, () => false);
   const [mode, setMode] = useState<TeacherMode>("simple");
   const [subject, setSubject] = useState("");
   const [lang, setLang] = useState<Lang>(settings.teachingLang);
@@ -23,10 +37,23 @@ export default function TeacherPage() {
 
   async function ask(text: string, stillConfused = false) {
     const msg = text.trim(); if (!msg) return;
+    let payloadMessage = msg;
+    let answerCheck: { studentAnswer: string; marks: number } | undefined;
+    if (mode === "check-answer" && !stillConfused) {
+      const parsed = parseQuestionAnswer(msg);
+      if (!parsed) {
+        setMsgs((m) => [...m, { role: "user", text: msg }, { role: "teacher", text: "To check an answer I need the question and your answer, so I don't invent marks.\n\nWrite:\n\nQuestion: …\nMy answer: …\n\nOptionally add “(5 marks)” and the official answer or marking-scheme wording if you have it." }]);
+        setInput("");
+        return;
+      }
+      payloadMessage = parsed.question;
+      answerCheck = { studentAnswer: parsed.answer, marks: parsed.marks };
+    }
     setMsgs((m) => [...m, { role: "user", text: msg }]); setInput(""); setBusy(true);
     try {
-      const body: Record<string, unknown> = { message: msg, mode, lang, subject, stillConfused };
-      if ((mode as string) === "check-answer") body.answerCheck = { studentAnswer: msg, marks: 2 };
+      const history = msgs.slice(-6).map((m) => ({ role: m.role, text: m.text.slice(0, 800) }));
+      const body: Record<string, unknown> = { message: payloadMessage, mode, lang, subject, stillConfused, history };
+      if (answerCheck) body.answerCheck = answerCheck;
       const res = await fetch("/api/teacher", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = await res.json();
       setMsgs((m) => [...m, { role: "teacher", text: data.answer ?? data.error ?? t("errorGeneric"), citations: data.citations, grounded: data.groundedInOfficial, uncertainty: data.uncertainty }]);
@@ -52,12 +79,12 @@ export default function TeacherPage() {
         <div className="flex flex-wrap gap-1.5">
           {TEACHER_MODES.map((m) => <button key={m.id} onClick={() => setMode(m.id)} className={`rounded-full px-3 py-1 text-xs font-medium ${mode === m.id ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-700"}`}>{t(m.labelKey)}</button>)}
           <button onClick={() => setMode("check-answer" as TeacherMode)} className={`rounded-full px-3 py-1 text-xs font-medium ${mode === ("check-answer" as TeacherMode) ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-700"}`}>{t("checkMyAnswer")}</button>
-          <button onClick={() => setMode("memorise" as TeacherMode)} className={`rounded-full px-3 py-1 text-xs font-medium bg-slate-100 text-slate-700`}>{t("helpMemorise")}</button>
+          <button onClick={() => setMode("memorise" as TeacherMode)} className={`rounded-full px-3 py-1 text-xs font-medium ${mode === ("memorise" as TeacherMode) ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-700"}`}>{t("helpMemorise")}</button>
         </div>
       </Card>
 
       <div className="space-y-3">
-        {msgs.length === 0 && <Card className="text-sm text-slate-500">Try: "Explain photosynthesis from zero", "Solve 2x + 3 = 7", "Explain this in Telugu", "Give me short notes on the French Revolution", or upload a page in <a href="/camera" className="underline">Camera &amp; Upload</a>.</Card>}
+        {msgs.length === 0 && <Card className="text-sm text-slate-500">Try: "Explain the law of reflection", "Give me short notes on this chapter", "Test my understanding", or upload a textbook page in <a href="/camera" className="underline">Camera &amp; Upload</a>. I answer only from material in your library — and I say so when it isn&apos;t there.</Card>}
         {msgs.map((m, i) => (
           <div key={i} className={m.role === "user" ? "ml-auto max-w-[85%] rounded-2xl bg-brand-600 p-3 text-sm text-white" : "max-w-[95%] rounded-2xl border border-slate-200 bg-white p-4 text-sm"}>
             {m.role === "teacher" ? <TeacherMsg m={m} lang={lang} /> : m.text}
@@ -68,10 +95,11 @@ export default function TeacherPage() {
 
       <Card>
         <textarea value={input} onChange={(e) => setInput(e.target.value)} rows={3} placeholder="Ask anything… (e.g. 'I still don't understand')" className="w-full rounded-xl border border-slate-300 p-3 text-sm" />
+        {mode === "check-answer" && <p className="mt-1 text-xs text-slate-500">For answer checking, include both parts: <span className="font-medium">Question: …</span> and <span className="font-medium">My answer: …</span>. Add the marks and any official answer/marking scheme you have. Without them I give feedback, not invented marks.</p>}
         <div className="mt-2 flex flex-wrap gap-2">
           <Button onClick={() => ask(input)} disabled={busy}>Ask</Button>
           <Button variant="ghost" onClick={() => { setConfusedCount((c) => c + 1); ask(input || "Explain again differently", true); }}>{t("iDontUnderstand")}</Button>
-          {sttAvailable() && <Button variant="ghost" onClick={voice}>🎤 Speak</Button>}
+          {voiceAvailable && <Button variant="ghost" onClick={voice}>🎤 Speak</Button>}
         </div>
         {confusedCount > 0 && <p className="mt-1 text-xs text-slate-500">When you say you don't understand, I switch to a different approach, not repeat myself.</p>}
       </Card>

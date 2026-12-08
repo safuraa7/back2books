@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { FOUNDATION_MATH_TOPICS, seedFoundationMaths, TELUGU_VOWELS, TELUGU_CONSONANTS, TELUGU_VOWEL_SIGNS, GUNINTHALU_EXAMPLE } from "@/lib/content";
-import { Card, Badge, Button } from "@/components/ui";
+import { Card, Badge } from "@/components/ui";
 import { LessonView } from "@/components/LessonView";
 import { Quiz } from "@/components/Quiz";
 import { SpeakButton } from "@/components/SpeakButton";
@@ -10,8 +10,7 @@ import { useSettings } from "@/lib/settings";
 import { starterQuestion } from "@/lib/content";
 import type { Lang } from "@/lib/types";
 
-const TABS = ["math-zero", "english", "telugu-zero", "reading"] as const;
-type Tab = (typeof TABS)[number];
+type Tab = "math-zero" | "english" | "telugu-zero" | "reading";
 
 export default function FoundationSchool() {
   const [tab, setTab] = useState<Tab>("math-zero");

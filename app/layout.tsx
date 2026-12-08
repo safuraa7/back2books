@@ -11,11 +11,11 @@ const notoDevanagari = Noto_Sans_Devanagari({ variable: "--font-noto-devanagari"
 const notoUrdu = Noto_Nastaliq_Urdu({ variable: "--font-noto-urdu", subsets: ["arabic"], display: "swap" });
 
 export const metadata: Metadata = {
-  title: "Telangana SSC Success — Start from zero. Understand everything. Prepare confidently.",
+  title: "Back2Books — Telangana SSC Class 10 learning",
   description:
-    "Free AI-powered Telangana SSC Class 10 preparation. Foundation school, 60-day plan, multilingual teaching (English/Telugu/Hindi/Urdu), AI tutor, camera upload, previous-paper analysis, revision and exam practice.",
-  applicationName: "Telangana SSC Success",
-  keywords: ["Telangana SSC", "Class 10", "SSC", "Telugu", "board exam", "foundation", "60-day plan", "AI tutor"],
+    "Free AI-powered Telangana SSC Class 10 preparation. Eight complete courses, foundation school, 60-day plan, multilingual teaching (English/Telugu/Hindi/Urdu), source-grounded AI tutor, camera upload, previous-paper analysis, revision and exam practice.",
+  applicationName: "Back2Books",
+  keywords: ["Back2Books", "Telangana SSC", "Class 10", "SSC", "Telugu", "board exam", "foundation", "60-day plan", "AI tutor"],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

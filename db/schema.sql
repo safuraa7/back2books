@@ -1,6 +1,11 @@
--- Telangana SSC platform — PostgreSQL schema (production adapter).
--- The embedded JSON Store is the zero-config default; this schema lets you
--- drop in a PostgreSQL adapter implementing the same Store interface.
+-- Telangana SSC platform — normalized PostgreSQL schema (reference).
+--
+-- NOTE: the running production adapter (lib/store-pg.ts) uses a single
+-- `app_collections` table with a JSONB `items` column and creates it
+-- automatically. The normalized tables below document the intended domain
+-- model and are useful for future migrations/analytics, but are NOT required
+-- by the current app and are not created automatically.
+--
 -- Content is ALWAYS scoped by academic_year + board so versions never mix.
 
 CREATE TABLE academic_years (

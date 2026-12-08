@@ -5,7 +5,7 @@ import { starterBank, pickQuestions } from "@/lib/questionbank";
 import { Quiz } from "@/components/Quiz";
 import { Card, Badge } from "@/components/ui";
 import { SUBJECTS } from "@/lib/content";
-import type { Question, SubjectCode, QuestionType } from "@/lib/types";
+import type { Question, SubjectCode } from "@/lib/types";
 
 const BANK = starterBank();
 const KINDS = ["daily", "topic", "chapter", "subject", "weekly", "pyq", "mock"] as const;
@@ -18,15 +18,16 @@ export default function TestsPage() {
   const [key, setKey] = useState(0);
 
   const questions: Question[] = (() => {
+    const seed = key + 1;
     switch (kind) {
-      case "daily": return pickQuestions(BANK, { subjectId: subject || undefined, limit: 5 });
-      case "topic": return pickQuestions(BANK, { subjectId: subject || undefined, limit: 4 });
-      case "chapter": return pickQuestions(BANK, { subjectId: subject || undefined, limit: 8 });
-      case "subject": return pickQuestions(BANK, { subjectId: subject || undefined });
-      case "weekly": return pickQuestions(BANK, { limit: 12 });
-      case "pyq": return BANK.filter((q) => q.source === "previous-paper" || q.year).concat(pickQuestions(BANK, { limit: 6 }));
-      case "mock": return pickQuestions(BANK, { limit: 20 });
-      default: return pickQuestions(BANK, { limit: 5 });
+      case "daily": return pickQuestions(BANK, { subjectId: subject || undefined, limit: 5, seed });
+      case "topic": return pickQuestions(BANK, { subjectId: subject || undefined, limit: 4, seed });
+      case "chapter": return pickQuestions(BANK, { subjectId: subject || undefined, limit: 8, seed });
+      case "subject": return pickQuestions(BANK, { subjectId: subject || undefined, seed });
+      case "weekly": return pickQuestions(BANK, { limit: 12, seed });
+      case "pyq": return BANK.filter((q) => q.source === "previous-paper" || q.year).concat(pickQuestions(BANK, { subjectId: subject || undefined, limit: 6, seed }));
+      case "mock": return pickQuestions(BANK, { limit: 20, seed });
+      default: return pickQuestions(BANK, { limit: 5, seed });
     }
   })();
 

@@ -1,28 +1,38 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
-import { getStore, newId, saveUpload } from "@/lib/store";
-import { validateUpload, extractDocumentText, buildChunks, DOC_KINDS, safeStorageName } from "@/lib/docs";
+import { getStore, newId } from "@/lib/store";
+import { validateUpload, extractDocumentText, buildChunks, DOC_KINDS, publicDocument } from "@/lib/docs";
+import { persistFile, durableStorageConfigured } from "@/lib/storage";
+import { requireAdmin } from "@/lib/admin-guard";
 import { rateLimit } from "@/lib/ratelimit";
+import { ACADEMIC_YEAR_DEFAULT, BOARD_DEFAULT, SUBJECTS } from "@/lib/content";
+import { LANGS } from "@/lib/types";
 import type { UploadedDocument, DocKind, Lang, SubjectCode, Board } from "@/lib/types";
-import { ACADEMIC_YEAR_DEFAULT, BOARD_DEFAULT } from "@/lib/content";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 export async function GET() {
   const docs = await getStore().read<UploadedDocument>("documents");
-  // strip huge extracted text from list view but keep metadata
-  return NextResponse.json({ documents: docs.map((d) => ({ ...d, extractedText: undefined, chunks: [] })) });
+  const sorted = [...docs].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  return NextResponse.json({
+    documents: sorted.map(publicDocument),
+    storage: { durable: durableStorageConfigured() },
+  }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for") ?? "anon";
-  if (!rateLimit("upload:" + ip, 30, 60_000).ok) return NextResponse.json({ error: "Rate limit" }, { status: 429 });
+  const auth = await requireAdmin(req);
+  if (!auth.ok) return auth.response;
+
+  if (!rateLimit("upload:" + auth.user.id, 20, 60_000).ok) {
+    return NextResponse.json({ error: "Too many uploads. Wait a minute and try again." }, { status: 429 });
+  }
 
   let form: FormData;
-  try { form = await req.formData(); } catch { return NextResponse.json({ error: "Expected multipart form data" }, { status: 400 }); }
+  try { form = await req.formData(); } catch { return NextResponse.json({ error: "Expected multipart form data." }, { status: 400 }); }
 
   const file = form.get("file");
-  if (!file || typeof file === "string") return NextResponse.json({ error: "No file" }, { status: 400 });
+  if (!file || typeof file === "string") return NextResponse.json({ error: "Choose a file to upload." }, { status: 400 });
 
   const name = (file.name || "upload").toString();
   const mimeType = (file.type || "application/octet-stream").toString();
@@ -31,36 +41,88 @@ export async function POST(req: NextRequest) {
   if (!v.ok) return NextResponse.json({ error: v.error }, { status: 400 });
 
   const kind = (form.get("kind")?.toString() || "other") as DocKind;
-  if (!DOC_KINDS.includes(kind)) return NextResponse.json({ error: "Invalid document kind" }, { status: 400 });
+  if (!DOC_KINDS.includes(kind)) return NextResponse.json({ error: "Invalid document kind." }, { status: 400 });
+
+  const academicYear = (form.get("academicYear")?.toString() || ACADEMIC_YEAR_DEFAULT).trim();
+  if (!/^\d{4}-\d{4}$/.test(academicYear)) return NextResponse.json({ error: "Academic year must look like 2025-2026." }, { status: 400 });
+
+  const subjectIdRaw = form.get("subjectId")?.toString() || undefined;
+  if (subjectIdRaw && !SUBJECTS.some((s) => s.id === subjectIdRaw)) {
+    return NextResponse.json({ error: "Unknown subject." }, { status: 400 });
+  }
+  const subjectId = subjectIdRaw as SubjectCode | undefined;
+
+  const languageRaw = form.get("language")?.toString() || "en";
+  const language = (LANGS as string[]).includes(languageRaw) ? (languageRaw as Lang) : "en";
 
   const id = newId("doc-");
-  const academicYear = form.get("academicYear")?.toString() || ACADEMIC_YEAR_DEFAULT;
-  const board = (form.get("board")?.toString() || BOARD_DEFAULT) as Board;
-  const subjectId = (form.get("subjectId")?.toString() || undefined) as SubjectCode | undefined;
-  const chapter = form.get("chapter")?.toString() || undefined;
-  const language = (form.get("language")?.toString() || "en") as Lang | string;
-  const title = form.get("title")?.toString() || name;
-  const paperYear = form.get("paperYear")?.toString() || undefined;
-  const examName = form.get("examName")?.toString() || undefined;
-  const langs = (form.get("ocrLangs")?.toString() || "eng").split("+");
+  const title = (form.get("title")?.toString() || name).trim().slice(0, 200);
+  const chapter = form.get("chapter")?.toString().trim().slice(0, 160) || undefined;
+  const paperYear = form.get("paperYear")?.toString().trim().slice(0, 20) || undefined;
+  const examName = form.get("examName")?.toString().trim().slice(0, 160) || undefined;
+  const langs = (form.get("ocrLangs")?.toString() || "eng").split("+").filter(Boolean).slice(0, 3);
 
-  // persist original (never executed)
-  let storagePath: string | undefined;
-  try { storagePath = await saveUpload(id, safeStorageName(name), buf); } catch { /* storage optional */ }
+  // 1) Persist the original first. If this fails we must NOT claim success.
+  let stored;
+  try {
+    stored = await persistFile(id, name, buf, mimeType);
+  } catch (e) {
+    return NextResponse.json({
+      error: (e as Error).message,
+      code: "STORAGE_FAILED",
+      hint: "Configure BLOB_READ_WRITE_TOKEN (Vercel Blob) or a writable DATA_DIR. Metadata also needs DATABASE_URL on Vercel.",
+    }, { status: 500 });
+  }
 
-  // extract + chunk (never mix academic years; tag every chunk)
-  const { text, note, pages } = await extractDocumentText({ name, mimeType, data: buf, langs });
+  // 2) Extract text + build page-aware chunks/embeddings.
+  let text = ""; let note: string | undefined; let pages: string[] | undefined;
+  try {
+    const extracted = await extractDocumentText({ name, mimeType, data: buf, langs });
+    text = extracted.text ?? ""; note = extracted.note; pages = extracted.pages;
+  } catch (e) {
+    note = "Text extraction failed: " + (e as Error).message;
+  }
+
   const chunks = buildChunks({ id, academicYear, chapter }, text, pages);
-  const status = text.trim().length < 20 ? "needs-review" : "processed";
+  const status = text.trim().length < 40 ? "needs-review" : "processed";
+  const extractionNote = note ?? (status === "needs-review"
+    ? "Little or no text could be extracted. The file is stored, but AI cannot search it yet. Upload a text-based PDF, a clear image (OCR), or paste the text."
+    : undefined);
 
   const doc: UploadedDocument = {
-    id, title, kind, academicYear, board, subjectId, chapter, language,
-    originalName: name, mimeType, sizeBytes: buf.length, storagePath,
-    status, extractionNote: note ?? (status === "needs-review" ? "Little text extracted; please verify or provide clearer source." : undefined),
-    extractedText: text, chunks, paperYear, examName, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), reviewedByAdmin: false,
+    id, title, kind, academicYear, board: BOARD_DEFAULT as Board, subjectId, chapter, language,
+    originalName: name, mimeType, sizeBytes: buf.length,
+    storagePath: stored.storagePath, storageUrl: stored.storageUrl,
+    status, extractionNote,
+    extractedText: text.slice(0, 500_000), chunks, paperYear, examName,
+    uploadedBy: auth.user.id,
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), reviewedByAdmin: false,
   };
 
-  await getStore().insert<UploadedDocument>("documents", doc);
-  return NextResponse.json({ document: { ...doc, extractedText: doc.extractedText?.slice(0, 500), chunks: [] }, note, extractedChars: text.length });
-}
+  try {
+    await getStore().insert<UploadedDocument>("documents", doc);
+  } catch (e) {
+    return NextResponse.json({
+      error: "The file was stored but document metadata could not be saved: " + (e as Error).message,
+      code: "METADATA_FAILED",
+      hint: "On Vercel, set DATABASE_URL to a persistent PostgreSQL database.",
+    }, { status: 500 });
+  }
 
+  await getStore().insert("admin-audit", {
+    id: newId("audit-"), action: "document.upload", documentId: id,
+    actorId: auth.user.id, actorEmail: auth.user.email, at: new Date().toISOString(),
+    meta: { kind, academicYear, subjectId, chunks: chunks.length },
+  });
+
+  return NextResponse.json({
+    ok: true,
+    document: publicDocument(doc),
+    extractedChars: text.length,
+    chunkCount: chunks.length,
+    note: extractionNote,
+    message: status === "processed"
+      ? `Uploaded and indexed. ${chunks.length} searchable chunks are now available to the AI teacher.`
+      : "File stored, but little text was extracted. Review it in the library.",
+  });
+}

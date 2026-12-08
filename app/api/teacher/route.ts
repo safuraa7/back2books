@@ -16,11 +16,16 @@ export async function POST(req: NextRequest) {
 
     const documents = await getStore().read<UploadedDocument>("documents");
     const chunks = documents.filter((d) => d.status === "processed" || d.status === "needs-review").flatMap((d) => d.chunks);
+    const history = Array.isArray(body.history)
+      ? body.history.filter((h) => h && (h.role === "user" || h.role === "teacher") && typeof h.text === "string").slice(-6)
+      : [];
     const answer = await askTeacher({
       message,
       mode: (body.mode as TeacherMode) ?? "simple",
       lang: body.lang, level: body.level, subject: body.subject, academicYear: body.academicYear,
-      stillConfused: body.stillConfused, chunks, docs: documents, answerCheck: body.answerCheck,
+      stillConfused: body.stillConfused, chunks, docs: documents, answerCheck: body.answerCheck, history,
+      attachedText: typeof body.attachedText === "string" ? body.attachedText.slice(0, 12000) : undefined,
+      attachedName: typeof body.attachedName === "string" ? body.attachedName.slice(0, 120) : undefined,
     });
     return NextResponse.json(answer);
   } catch (e) {

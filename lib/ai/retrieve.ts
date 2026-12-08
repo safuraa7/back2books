@@ -3,10 +3,14 @@
 // versions are never mixed. Returns citations.
 
 import type { DocChunk, SourceCitation, UploadedDocument } from "../types";
+import { embedText, cosine } from "./embeddings.ts";
 
 export interface RetrievedChunk {
   text: string;
   score: number;
+  /** component scores, useful for honest confidence display */
+  lexical?: number;
+  vector?: number;
   citation: SourceCitation;
 }
 
@@ -45,12 +49,15 @@ export function indexDocuments(docs: UploadedDocument[]): { chunks: DocChunk[]; 
   return { chunks, index };
 }
 
+const embeddingCache = new Map<string, number[]>();
+
 export function retrieve(
   query: string,
   sources: { chunks: DocChunk[]; docs?: UploadedDocument[]; academicYear?: string }[],
   opts: { academicYear?: string; topK?: number } = {},
 ): RetrievedChunk[] {
   const queryTokens = tokenizeText(query);
+  const queryEmbedding = embedText(query);
   const topK = opts.topK ?? 5;
   const results: RetrievedChunk[] = [];
 
@@ -58,14 +65,21 @@ export function retrieve(
     for (const c of src.chunks) {
       // never mix academic years
       if (opts.academicYear && c.academicYear && c.academicYear !== opts.academicYear) continue;
-      if (opts.academicYear && !c.academicYear) {
-        // chunks without a year are allowed only if no doc-level filter excludes them
+      const lexical = scoreText(queryTokens, c.text, c.keywords);
+      let emb = c.embedding;
+      if (!emb) {
+        emb = embeddingCache.get(c.id) ?? embedText(c.text);
+        embeddingCache.set(c.id, emb);
       }
-      const score = scoreText(queryTokens, c.text, c.keywords);
+      const vector = cosine(queryEmbedding, emb);
+      // Hybrid: exact/partial words + dense vector similarity. Require at least
+      // some lexical overlap OR strong vector similarity to avoid noise.
+      if (lexical <= 0 && vector < 0.28) continue;
+      const score = lexical + vector * 1.4;
       if (score <= 0) continue;
       const doc = src.docs?.find((d) => d.id === c.documentId);
       results.push({
-        text: c.text, score,
+        text: c.text, score, lexical, vector,
         citation: {
           kind: doc?.kind === "textbook" ? "textbook" : doc?.kind === "syllabus" ? "official-syllabus" : doc?.kind === "answer-key" ? "answer-key" : doc?.kind === "marking-scheme" ? "marking-scheme" : doc?.kind === "previous-paper" ? "previous-paper" : doc?.kind === "workbook" ? "workbook" : doc?.kind === "notebook" ? "notebook" : "teacher",
           documentTitle: doc?.title, chapter: c.chapter ?? doc?.chapter, page: c.page, academicYear: c.academicYear ?? doc?.academicYear,

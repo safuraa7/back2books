@@ -18,6 +18,7 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   cacheComponents: false,
   reactStrictMode: true,
+  serverExternalPackages: ["pg", "pdfjs-dist", "tesseract.js"],
   experimental: {
     // Allow reasonably sized educational material uploads through server routes.
     serverActions: { bodySizeLimit: "50mb" },

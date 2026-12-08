@@ -3,7 +3,7 @@
 // Safe in browser only.
 
 import type { AssessmentResult, DiagnosticResult, Flashcard, Mistake, StudentProfile, StudyPlan, SubjectCode } from "./types";
-import { reviewCard, scheduleMistakeReview, mistakeToCard, type Grade } from "./srs";
+import { reviewCard, scheduleMistakeReview, mistakeToCard, dayKey, type Grade } from "./srs";
 
 const KEY = "ssc-progress-v1";
 
@@ -23,6 +23,11 @@ export interface ProgressState {
 
 const DEFAULT: ProgressState = { mistakes: [], cards: [], results: [], diagnostics: [], completedChapters: [], events: [], streak: { current: 0, longest: 0 }, consentGiven: false };
 
+/** Deterministic empty state. Safe during SSR, where localStorage is absent. */
+export function emptyProgress(): ProgressState {
+  return { mistakes: [], cards: [], results: [], diagnostics: [], completedChapters: [], events: [], streak: { current: 0, longest: 0 }, consentGiven: false };
+}
+
 export function loadProgress(): ProgressState {
   if (typeof window === "undefined") return DEFAULT;
   try { return { ...DEFAULT, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch { return { ...DEFAULT }; }
@@ -39,11 +44,11 @@ export function track(event: string, data?: { subjectId?: SubjectCode; chapterId
 }
 
 // ---- streak (study day) ----
-export function markStudyDay(today = new Date().toISOString().slice(0, 10)) {
+export function markStudyDay(today = dayKey()) {
   return updateProgress((s) => {
     const last = s.streak.lastDay;
     if (last === today) return s;
-    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const yesterday = dayKey(new Date(Date.now() - 86400000));
     const current = last === yesterday ? s.streak.current + 1 : 1;
     return { ...s, streak: { current, longest: Math.max(s.streak.longest, current), lastDay: today } };
   });
@@ -52,9 +57,9 @@ export function markStudyDay(today = new Date().toISOString().slice(0, 10)) {
 // ---- mistake notebook ----
 export function addMistake(m: Omit<Mistake, "id" | "scheduledReviewAt" | "timesSeen" | "timesCorrected" | "createdAt" | "lastSeenAt">) {
   return updateProgress((s) => {
-    const now = new Date().toISOString().slice(0, 10);
+    const now = dayKey();
     const due = new Date(); due.setDate(due.getDate() + 1);
-    const mistake: Mistake = { ...m, id: "m-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7), scheduledReviewAt: due.toISOString().slice(0, 10), timesSeen: 1, timesCorrected: 0, createdAt: now, lastSeenAt: now };
+    const mistake: Mistake = { ...m, id: "m-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7), scheduledReviewAt: dayKey(due), timesSeen: 1, timesCorrected: 0, createdAt: now, lastSeenAt: now };
     // auto-add to revision cards
     const card = mistakeToCard(mistake);
     return { ...s, mistakes: [mistake, ...s.mistakes].slice(0, 1000), cards: [card, ...s.cards.filter((c) => c.id !== card.id)], events: [...s.events, { event: "mistake", subjectId: m.subjectId, chapterId: m.chapterId, topic: m.topic, at: new Date().toISOString() }] };
@@ -64,7 +69,9 @@ export function addMistake(m: Omit<Mistake, "id" | "scheduledReviewAt" | "timesS
 export function reviewMistake(id: string, gotItRight: boolean) {
   return updateProgress((s) => {
     const mistakes = s.mistakes.map((m) => m.id === id ? scheduleMistakeReview(m, gotItRight) : m);
-    return { ...s, mistakes };
+    // Keep the automatically-created flashcard in sync with the mistake review.
+    const cards = s.cards.map((c) => c.id === "mistake-" + id ? reviewCard(c, gotItRight ? "good" : "again") : c);
+    return { ...s, mistakes, cards };
   });
 }
 

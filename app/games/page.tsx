@@ -46,22 +46,30 @@ function FindMistake() {
 }
 
 function NumberPuzzle() {
-  const [n, setN] = useState(1); return <Card><p className="font-semibold">Number puzzle</p><p className="mt-2 text-sm text-slate-600">What comes next?</p><p className="mt-1 text-xl font-mono">{n}, {n + 1}, {n + 2}, {n + 3}, ?</p><p className="mt-1 text-sm text-green-700">Answer: {n + 4}</p><Button variant="ghost" className="mt-2" onClick={() => setN((x) => x + 1)}>Next puzzle</Button></Card>;
+  const [n, setN] = useState(1); const [ans, setAns] = useState(""); const [msg, setMsg] = useState("");
+  return <Card><p className="font-semibold">Number puzzle</p><p className="mt-2 text-sm text-slate-600">What comes next?</p><p className="mt-1 text-xl font-mono">{n}, {n + 1}, {n + 2}, {n + 3}, ?</p>
+    <div className="mt-2 flex gap-2"><input value={ans} onChange={(e) => setAns(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { setMsg(Number(ans) === n + 4 ? "✓ Correct!" : "Not yet — look at the pattern."); if (Number(ans) === n + 4) { setN((x) => x + 1); setAns(""); } } }} className="w-24 rounded-lg border p-2" inputMode="numeric" aria-label="Next number" /><Button variant="ghost" onClick={() => { setMsg(Number(ans) === n + 4 ? "✓ Correct!" : "Not yet — look at the pattern."); if (Number(ans) === n + 4) { setN((x) => x + 1); setAns(""); } }}>Check</Button></div>
+    <p className="mt-1 text-xs text-slate-500">{msg}</p><Button variant="ghost" className="mt-2" onClick={() => { setN((x) => x + 1); setAns(""); setMsg(""); }}>Next puzzle</Button></Card>;
 }
 
 function MatchGame({ title, pairs }: { title: string; pairs: [string, string][] }) {
   const { score, award } = useScore(); const [i, setI] = useState(0); const [msg, setMsg] = useState("");
   const [left, right] = pairs[i % pairs.length];
-  const options = [right, pairs[(i + 1) % pairs.length][1], pairs[(i + 2) % pairs.length][1]];
+  const raw = [right, pairs[(i + 1) % pairs.length][1], pairs[(i + 2) % pairs.length][1]];
+  const shift = i % 3;
+  const options = [...raw.slice(shift), ...raw.slice(0, shift)];
   return <Card><div className="flex justify-between"><p className="font-semibold">{title}</p><Badge tone="green">★ {score}</Badge></div><p className="mt-3 text-lg">{left}</p>
-    <div className="mt-2 space-y-1">{options.map((o, k) => <button key={k} className="block w-full rounded-lg border p-2 text-left text-sm hover:bg-slate-50" onClick={() => { const ok = o === right; if (ok) award(1); setMsg(ok ? "✓" : "Not quite."); setI((x) => x + 1); }}>{o}</button>)}</div><p className="mt-1 text-xs text-slate-500">{msg}</p></Card>;
+    <div className="mt-2 space-y-1">{options.map((o, k) => <button key={`${o}-${k}`} className="block w-full rounded-lg border p-2 text-left text-sm hover:bg-slate-50" onClick={() => { const ok = o === right; if (ok) award(1); setMsg(ok ? "✓ Correct" : `Not quite. Answer: ${right}`); setI((x) => x + 1); }}>{o}</button>)}</div><p className="mt-1 text-xs text-slate-500">{msg}</p></Card>;
 }
 
 function TeluguRecognition() {
   const { score, award } = useScore(); const letters = [...TELUGU_VOWELS.map((v) => v.letter), ...TELUGU_CONSONANTS.map((c) => c.letter)]; const [i, setI] = useState(0); const [msg, setMsg] = useState("");
-  const target = letters[i % letters.length]; const options = [target, letters[(i + 1) % letters.length], letters[(i + 2) % letters.length]];
-  return <Card><div className="flex justify-between"><p className="font-semibold font-telugu">తెలుగు letter recognition</p><Badge tone="green">★ {score}</Badge></div><p className="mt-3 text-4xl font-telugu">{target}</p><p className="text-xs text-slate-500">Pick the same letter</p>
-    <div className="mt-2 flex gap-2">{options.map((o, k) => <button key={k} className="rounded-lg border p-2 text-2xl font-telugu hover:bg-slate-50" onClick={() => { if (o === target) { award(1); } setI((x) => x + 1); }}>{o}</button>)}</div><p className="mt-1 text-xs text-slate-500">{msg}</p></Card>;
+  const target = letters[i % letters.length];
+  const shift = i % 3;
+  const options = [target, letters[(i + 1) % letters.length], letters[(i + 2) % letters.length]];
+  const ordered = [...options.slice(shift), ...options.slice(0, shift)];
+  return <Card><div className="flex justify-between"><p className="font-semibold font-telugu">తెలుగు letter recognition</p><Badge tone="green">★ {score}</Badge></div><p className="mt-3 text-4xl font-telugu">{target}</p><p className="text-xs text-slate-500">Tap the same letter</p>
+    <div className="mt-2 flex gap-2">{ordered.map((o, k) => <button key={k} className="rounded-lg border p-2 text-2xl font-telugu hover:bg-slate-50" onClick={() => { const ok = o === target; if (ok) award(1); setMsg(ok ? "✓ Correct!" : `That is ${o}. The matching letter is ${target}.`); setI((x) => x + 1); }}>{o}</button>)}</div><p className="mt-1 text-xs text-slate-500">{msg}</p></Card>;
 }
 
 function GrammarCorrection() {

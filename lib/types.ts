@@ -355,6 +355,8 @@ export interface DocChunk {
   academicYear?: string;
   /** keywords for the inverted index */
   keywords: string[];
+  /** deterministic local embedding (see lib/ai/embeddings.ts) */
+  embedding?: number[];
 }
 
 export interface UploadedDocument {
@@ -370,6 +372,7 @@ export interface UploadedDocument {
   mimeType: string;
   sizeBytes: number;
   storagePath?: string;
+  storageUrl?: string;
   status: DocStatus;
   /** honesty about extraction quality */
   extractionNote?: string;

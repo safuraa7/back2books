@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Card, Button, Badge, ProgressBar } from "@/components/ui";
+import { Card, Button, ProgressBar } from "@/components/ui";
 import { useSettings } from "@/lib/settings";
 import type { AnswerFeedback } from "@/lib/types";
 

@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, Button } from "@/components/ui";
-import { SUBJECTS, seedFoundationMaths } from "@/lib/content";
+import { SUBJECTS } from "@/lib/content";
+import { allChapters } from "@/lib/courses";
 import { updateProgress, track } from "@/lib/progress";
 import { generatePlan } from "@/lib/planner";
 import type { DiagnosticResult, Lang, SubjectCode, StudentProfile } from "@/lib/types";
@@ -45,7 +46,7 @@ export default function Onboarding() {
       interfaceLang: bestLang, teachingLang: bestLang, studyLang: bestLang, dailyMinutes, difficultSubjects: difficult,
       studiedChapters: studied.split(",").map((s) => s.trim()).filter(Boolean), diagnostics, levels, consentGiven: true, isGuest: true, createdAt: new Date().toISOString(),
     };
-    const plan = generatePlan({ profile, chapters: seedFoundationMaths(), totalDays: 60, examDate: examDate || undefined });
+    const plan = generatePlan({ profile, chapters: allChapters(), totalDays: 60, examDate: examDate || undefined });
     updateProgress((s) => ({ ...s, profile, diagnostics, plan }));
     set({ dailyMinutes, examDate: examDate || undefined });
     track("onboarding", { value: days });

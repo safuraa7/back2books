@@ -7,6 +7,16 @@ export type Grade = "again" | "hard" | "good" | "easy";
 
 const GRADE_Q: Record<Grade, number> = { again: 0, hard: 3, good: 4, easy: 5 };
 
+/** Local calendar day as YYYY-MM-DD. Date-only values are compared in the
+ *  student's own timezone, not UTC (which would make cards due "tomorrow"
+ *  until 05:30 in India). */
+export function dayKey(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 export function reviewCard(card: Flashcard, grade: Grade, now = new Date()): Flashcard {
   const q = GRADE_Q[grade];
   let { ease, interval, repetitions } = card;
@@ -37,20 +47,18 @@ export function reviewCard(card: Flashcard, grade: Grade, now = new Date()): Fla
     ease,
     interval,
     repetitions,
-    dueAt: due.toISOString().slice(0, 10),
-    lastReviewedAt: now.toISOString().slice(0, 10),
+    dueAt: dayKey(due),
+    lastReviewedAt: dayKey(now),
   };
 }
 
 export function isDue(card: Flashcard, today = new Date()): boolean {
-  return new Date(card.dueAt).getTime() <= startOfDay(today).getTime();
+  return card.dueAt <= dayKey(today);
 }
 
 export function dueCards(cards: Flashcard[], today = new Date()): Flashcard[] {
   return cards.filter((c) => isDue(c, today)).sort((a, b) => a.dueAt.localeCompare(b.dueAt));
 }
-
-function startOfDay(d: Date): Date { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
 
 // retention measured after a few days vs immediate recall
 export function retentionEstimate(card: Flashcard): { immediate: number; afterDays: number | null; retained: boolean | null } {
@@ -79,9 +87,9 @@ export function scheduleMistakeReview(m: Mistake, gotItRight: boolean, now = new
   const due = new Date(now); due.setDate(due.getDate() + days);
   return {
     ...m,
-    scheduledReviewAt: due.toISOString().slice(0, 10),
+    scheduledReviewAt: dayKey(due),
     timesSeen: m.timesSeen + 1,
     timesCorrected: m.timesCorrected + (gotItRight ? 1 : 0),
-    lastSeenAt: now.toISOString().slice(0, 10),
+    lastSeenAt: dayKey(now),
   };
 }

@@ -102,7 +102,7 @@ export function generatePlan(input: PlanInput): StudyPlan {
 
   for (let day = 1; day <= totalDays; day++) {
     const stage = stageForDay(day);
-    const date = addDays(start, day - 1).toISOString().slice(0, 10);
+    const date = localDayKey(addDays(start, day - 1));
     const blocks: StudyBlock[] = [];
 
     if (stage === 4 && day >= totalDays - 1) {
@@ -141,7 +141,7 @@ export function generatePlan(input: PlanInput): StudyPlan {
 
   return {
     generatedAt: new Date().toISOString(),
-    startDate: start.toISOString().slice(0, 10),
+    startDate: localDayKey(start),
     examDate: input.examDate,
     days, dailyMinutes, structure,
     personalizationNotes: personalizationNotes(input, subjectOrder),
@@ -305,6 +305,10 @@ function personalizationNotes(input: PlanInput, subjectOrder: SubjectCode[]): st
 }
 
 function addDays(d: Date, n: number): Date { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+function localDayKey(d: Date): string {
+  const y = d.getFullYear(); const m = String(d.getMonth() + 1).padStart(2, "0"); const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
 // days remaining helper
 export function daysRemaining(examDate: string, today = new Date()): number {

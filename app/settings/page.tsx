@@ -1,11 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Card, Button, Badge } from "@/components/ui";
+import { Card, Button } from "@/components/ui";
 import { useSettings } from "@/lib/settings";
 import { LANG_NAMES } from "@/lib/i18n";
 import type { Lang } from "@/lib/types";
-import { loadProgress, updateProgress } from "@/lib/progress";
 
 export default function SettingsPage() {
   const { settings, set, t } = useSettings();

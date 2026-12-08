@@ -20,6 +20,10 @@ export function Quiz({ questions, kind = "daily", title, subjectId, chapterId, t
   const [result, setResult] = useState<AssessmentResult | null>(null);
   const [remaining, setRemaining] = useState(timedSeconds ?? 0);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // The interval is created once; keep a ref so auto-submit sees the latest
+  // answers instead of the empty state captured on the first render.
+  const answersRef = useRef(answers);
+  answersRef.current = answers;
 
   const q = questions[idx];
 
@@ -40,7 +44,7 @@ export function Quiz({ questions, kind = "daily", title, subjectId, chapterId, t
 
   function submit() {
     if (timer.current) clearInterval(timer.current);
-    const list = Object.values(answers);
+    const list = Object.values(answersRef.current);
     const res = buildResult({ id: "res-" + Date.now(), kind, title: title ?? kind, questions, answers: list, subjectId, chapterId, timed: !!timedSeconds });
     setResult(res); setSubmitted(true);
     addResult(res); markStudyDay(); track(kind, { subjectId, chapterId, value: res.totalMarks ? res.obtainedMarks / res.totalMarks * 100 : 0 });

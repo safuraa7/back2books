@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Card, ProgressBar, Badge } from "@/components/ui";
+import { Card, ProgressBar } from "@/components/ui";
 import { loadProgress, computeSuccessMetrics, type ProgressState, type SuccessMetrics } from "@/lib/progress";
-import { seedFoundationMaths } from "@/lib/content";
+import { allChapters } from "@/lib/courses";
 
 export default function ProgressPage() {
   const [state, setState] = useState<ProgressState | null>(null);
   const [m, setM] = useState<SuccessMetrics | null>(null);
-  useEffect(() => { const s = loadProgress(); setState(s); setM(computeSuccessMetrics(s, seedFoundationMaths().length)); }, []);
+  useEffect(() => { const s = loadProgress(); setState(s); setM(computeSuccessMetrics(s, allChapters().length)); }, []);
   if (!state || !m) return null;
 
   return (

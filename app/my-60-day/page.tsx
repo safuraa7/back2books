@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { generatePlan, applyCatchUp, toggleBlockDone, STAGE_INFO, DEFAULT_DAILY_MINUTES, stageForDay } from "@/lib/planner";
-import { seedFoundationMaths, SUBJECTS } from "@/lib/content";
+import { SUBJECTS } from "@/lib/content";
+import { allChapters } from "@/lib/courses";
 import { loadProgress, updateProgress, markStudyDay } from "@/lib/progress";
 import { Card, Button, Badge, ProgressBar } from "@/components/ui";
 import { useSettings } from "@/lib/settings";
 import type { StudyPlan, SubjectCode, Chapter, StudyBlock } from "@/lib/types";
 
-const CHAPTERS: Chapter[] = seedFoundationMaths();
+const CHAPTERS: Chapter[] = allChapters();
 
 export default function My60Day() {
   const { settings, t } = useSettings();
@@ -32,14 +33,12 @@ export default function My60Day() {
 
   function regenerate(minutes: number, structure?: StudyPlan["structure"]) {
     const s = loadProgress();
-    const base = buildPlan(minutes, s.profile?.daysRemaining ?? 60, s.profile?.difficultSubjects ?? [], s.profile?.subjects ?? [], s.profile?.levels ?? {});
-    const p: StudyPlan = structure ? { ...base, structure } : base;
-    // regenerate days with custom structure
+    // Keep the value safe even while the number input is being edited.
+    const safeMinutes = Number.isFinite(minutes) ? Math.min(600, Math.max(30, Math.round(minutes))) : (plan?.dailyMinutes ?? DEFAULT_DAILY_MINUTES);
     const regen = generatePlan({
-      profile: { daysRemaining: s.profile?.daysRemaining ?? 60, dailyMinutes: minutes, subjects: s.profile?.subjects ?? [], difficultSubjects: s.profile?.difficultSubjects ?? [], levels: s.profile?.levels ?? {}, studiedChapters: [] },
+      profile: { daysRemaining: s.profile?.daysRemaining ?? 60, dailyMinutes: safeMinutes, subjects: s.profile?.subjects ?? [], difficultSubjects: s.profile?.difficultSubjects ?? [], levels: s.profile?.levels ?? {}, studiedChapters: [] },
       chapters: CHAPTERS, totalDays: 60, structure,
     });
-    void p;
     setPlan(regen); updateProgress((st) => ({ ...st, plan: regen }));
   }
 
@@ -149,7 +148,7 @@ export default function My60Day() {
         <div className="mt-3 flex flex-wrap gap-2"><Link href="/onboarding"><Button variant="ghost">Update my assessment</Button></Link><Link href="/previous-papers"><Button variant="ghost">Add previous papers to sharpen priorities</Button></Link></div>
       </Card>
 
-      <Card className="text-xs text-slate-500">Subjects considered: {SUBJECTS.map((s) => s.name.en).join(", ")}. Chapters come from your uploaded official Telangana SSC syllabus for your academic year; starter foundations are used until then.</Card>
+      <Card className="text-xs text-slate-500">Subjects considered: {SUBJECTS.map((s) => s.name.en).join(", ")}. This plan sequences the built-in starter chapters across all eight subjects. Uploaded official textbooks are used by the AI teacher and search; importing an official syllabus directly into the day-by-day planner is not yet enabled.</Card>
     </div>
   );
 }

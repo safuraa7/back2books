@@ -1,14 +1,14 @@
 // Question bank. Starter questions from seed content + admin-added + extracted
 // from uploaded previous papers. Official vs AI-generated is always marked.
 
-import { seedFoundationMaths } from "./content";
+import { allChapters } from "./courses";
 import type { Question, SubjectCode, QuestionType } from "./types";
 
 export function starterBank(): Question[] {
   const qs: Question[] = [];
-  for (const ch of seedFoundationMaths()) for (const t of ch.topics) for (const l of t.lessons) {
+  for (const ch of allChapters()) for (const t of ch.topics) for (const l of t.lessons) {
     for (const q of [...l.easyPractice, ...l.boardQuestions, ...l.previousYearQuestions, ...l.shortTest]) {
-      qs.push({ ...q, chapterId: ch.id, subjectId: "maths" });
+      qs.push({ ...q, chapterId: ch.id, subjectId: ch.subjectId, topic: q.topic ?? ch.title.en });
     }
   }
   // a few cross-subject starter questions (clearly starter, not official)
@@ -27,14 +27,28 @@ function mk(id: string, subjectId: SubjectCode, text: string, type: QuestionType
   return { id, subjectId, text, type, marks, options, correctIndex, answer, explanation, difficulty: "easy", source, topic: subjectId };
 }
 
-export interface BankFilter { subjectId?: SubjectCode; chapterId?: string; type?: QuestionType; limit?: number; }
+export interface BankFilter { subjectId?: SubjectCode; chapterId?: string; type?: QuestionType; limit?: number; seed?: number; }
+
+/** Deterministic Fisher–Yates shuffle. The same seed always returns the same
+ *  order, so server-rendered HTML and the hydrating client agree. */
+function seededShuffle<T>(items: T[], seed: number): T[] {
+  const out = [...items];
+  let state = (Math.floor(seed) + 0x6d2b79f5) >>> 0;
+  for (let i = out.length - 1; i > 0; i--) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const j = state % (i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
 
 export function pickQuestions(bank: Question[], filter: BankFilter): Question[] {
   let qs = bank;
   if (filter.subjectId) qs = qs.filter((q) => q.subjectId === filter.subjectId);
   if (filter.chapterId) qs = qs.filter((q) => q.chapterId === filter.chapterId);
   if (filter.type) qs = qs.filter((q) => q.type === filter.type);
-  // shuffle for active recall variety
-  qs = [...qs].sort(() => Math.random() - 0.5);
+  // Active-recall variety without breaking hydration: the caller supplies a
+  // seed that changes when the student asks for a genuinely new set.
+  qs = seededShuffle(qs, filter.seed ?? 0);
   return filter.limit ? qs.slice(0, filter.limit) : qs;
 }

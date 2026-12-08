@@ -1,0 +1,9 @@
+Chapter 1 - Real Numbers
+
+Euclid's division lemma: for positive integers a and b, there exist whole numbers q and r such that a = bq + r, where 0 <= r < b.
+
+The fundamental theorem of arithmetic says every composite number can be expressed as a product of primes, and this factorisation is unique apart from the order of the factors.
+
+HCF is the highest common factor. LCM is the lowest common multiple. For two positive integers a and b, HCF(a, b) x LCM(a, b) = a x b.
+
+Rational numbers can be written as p/q where q is not zero. The decimal expansion of a rational number either terminates or repeats.

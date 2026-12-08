@@ -4,6 +4,7 @@
 // academic years. Original uploaded material is preserved.
 
 import { keywords, chunkText } from "./ai/retrieve";
+import { embedText } from "./ai/embeddings";
 import type { DocChunk, DocKind, UploadedDocument } from "./types";
 
 export const ALLOWED_MIME = new Set([
@@ -15,6 +16,19 @@ export const ALLOWED_MIME = new Set([
 ]);
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB
 export const DOC_KINDS: DocKind[] = ["syllabus", "textbook", "workbook", "notebook", "previous-paper", "answer-key", "marking-scheme", "model-paper", "diagram", "other"];
+
+/** Public metadata only: never expose server file paths, extracted text or vectors. */
+export function publicDocument(d: UploadedDocument) {
+  return {
+    id: d.id, title: d.title, kind: d.kind, academicYear: d.academicYear, board: d.board,
+    subjectId: d.subjectId, chapter: d.chapter, language: d.language,
+    originalName: d.originalName, mimeType: d.mimeType, sizeBytes: d.sizeBytes,
+    status: d.status, extractionNote: d.extractionNote,
+    paperYear: d.paperYear, examName: d.examName,
+    createdAt: d.createdAt, updatedAt: d.updatedAt, reviewedByAdmin: d.reviewedByAdmin,
+    chunkCount: d.chunks?.length ?? 0, hasFile: !!(d.storagePath || d.storageUrl),
+  };
+}
 
 export interface ValidationResult { ok: boolean; error?: string; }
 
@@ -96,24 +110,48 @@ export async function extractDocumentText(opts: { name: string; mimeType: string
     return { text: r.text, note: r.note };
   }
   if (mimeType.startsWith("text/") || ["txt", "md", "csv"].includes(ext)) {
-    return { text: data.toString("utf-8") };
+    return { text: data.toString("utf-8").replace(/^\uFEFF/, "") };
   }
   // DOC/DOCX: cannot reliably extract without a dedicated library; be honest.
   return { text: "", note: "Could not extract text from this file type automatically. Please upload a PDF, image, or plain text version." };
 }
 
 // ---------------- chunk + index ----------------
-export function buildChunks(doc: Pick<UploadedDocument, "id" | "academicYear" | "chapter">, text: string, pageHints?: string[]): DocChunk[] {
-  const raw = chunkText(text);
-  return raw.map((t, i) => ({
-    id: `${doc.id}-c${i}`,
-    documentId: doc.id,
-    text: t,
-    academicYear: doc.academicYear,
-    chapter: doc.chapter,
-    keywords: keywords(t),
-    page: pageHints?.[i],
-  }));
+// Chunks keep the page they came from so AI answers can cite "p. N" honestly.
+export function buildChunks(doc: Pick<UploadedDocument, "id" | "academicYear" | "chapter">, text: string, pages?: string[]): DocChunk[] {
+  const chunks: DocChunk[] = [];
+  const usablePages = pages?.map((p) => (p ?? "").trim()).filter(Boolean) ?? [];
+
+  if (usablePages.length > 0) {
+    usablePages.forEach((pageText, pageIndex) => {
+      const raw = chunkText(pageText);
+      raw.forEach((t, i) => {
+        chunks.push({
+          id: `${doc.id}-p${pageIndex + 1}-c${i}`,
+          documentId: doc.id,
+          text: t,
+          academicYear: doc.academicYear,
+          chapter: doc.chapter,
+          keywords: keywords(t),
+          embedding: embedText(t),
+          page: String(pageIndex + 1),
+        });
+      });
+    });
+  } else {
+    chunkText(text).forEach((t, i) => {
+      chunks.push({
+        id: `${doc.id}-c${i}`,
+        documentId: doc.id,
+        text: t,
+        academicYear: doc.academicYear,
+        chapter: doc.chapter,
+        keywords: keywords(t),
+        embedding: embedText(t),
+      });
+    });
+  }
+  return chunks;
 }
 
 

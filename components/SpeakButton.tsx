@@ -1,12 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { speak, stopSpeaking, ttsAvailable } from "@/lib/speech";
 
 export function SpeakButton({ text, lang = "en", label = "Listen" }: { text: string; lang?: string; label?: string }) {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(0.95);
-  if (!ttsAvailable()) return null;
+  // Speech support can only be detected in the browser. Rendering the button
+  // only after mount keeps SSR and hydration identical, then upgrades in place.
+  const [supported, setSupported] = useState(false);
+  useEffect(() => { setSupported(ttsAvailable()); }, []);
+  if (!supported) return null;
   return (
     <span className="inline-flex items-center gap-1">
       <button onClick={() => { if (playing) { stopSpeaking(); setPlaying(false); } else { setPlaying(true); speak(text, lang, { rate: speed, onEnd: () => setPlaying(false) }); } }}

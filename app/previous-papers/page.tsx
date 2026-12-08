@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Card, Button, Badge, ProgressBar, EmptyState, LoadingState } from "@/components/ui";
+import { Card, Button, ProgressBar, EmptyState, LoadingState } from "@/components/ui";
 import type { PYQAnalysis } from "@/lib/types";
 
 export default function PreviousPapers() {

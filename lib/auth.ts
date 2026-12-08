@@ -1,40 +1,59 @@
-// Optional student accounts. Guest access is always available (no personal
-// info required). Secure: scrypt password hashing, httpOnly session cookies,
-// server-side sessions, consent, data export + deletion. SERVER-ONLY.
+// Accounts + sessions. Guest access is always available (no personal info
+// required). Secure: scrypt password hashing, httpOnly session cookies,
+// server-side sessions stored in the configured Store (file or PostgreSQL),
+// consent, data export + deletion. SERVER-ONLY.
 
-import { promises as fs } from "fs";
 import { scryptSync, randomBytes, timingSafeEqual } from "crypto";
-import { getStore, newId, DATA_DIR } from "./store";
+import { getStore, newId } from "./store";
 import type { Role, User } from "./types";
 
 const SESSION_COOKIE = "ssc_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const ADMIN_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
-export interface Session { token: string; userId: string; createdAt: number; expiresAt: number; }
+export interface Session { id: string; token: string; userId: string; createdAt: number; expiresAt: number; }
 
-function sessionsFile() { return DATA_DIR + "/sessions.json"; }
+function sessionsCollection() { return "sessions"; }
 
-async function readSessions(): Promise<Session[]> { try { return JSON.parse(await fs.readFile(sessionsFile(), "utf-8")); } catch { return []; } }
-async function writeSessions(s: Session[]) { await fs.mkdir(DATA_DIR, { recursive: true }); await fs.writeFile(sessionsFile(), JSON.stringify(s, null, 2)); }
+async function readSessions(): Promise<Session[]> {
+  const rows = await getStore().read<Session>(sessionsCollection());
+  const now = Date.now();
+  return rows.filter((s) => s && s.token && s.expiresAt > now);
+}
+
+/** Constant-time string comparison that does not leak length through early exit. */
+export function safeEqual(a: string, b: string): boolean {
+  const ah = scryptSync(a, "cmp", 32);
+  const bh = scryptSync(b, "cmp", 32);
+  return timingSafeEqual(ah, bh);
+}
 
 export function hashPassword(password: string, salt: string): string { return scryptSync(password, salt, 64).toString("hex"); }
 export function verifyPassword(password: string, salt: string, hash: string): boolean {
-  const a = Buffer.from(hashPassword(password, salt), "hex"); const b = Buffer.from(hash, "hex");
-  return a.length === b.length && timingSafeEqual(a, b);
+  try {
+    const a = Buffer.from(hashPassword(password, salt), "hex"); const b = Buffer.from(hash, "hex");
+    return a.length === b.length && timingSafeEqual(a, b);
+  } catch { return false; }
 }
 
-export async function createSession(userId: string): Promise<Session> {
+export async function createSession(userId: string, ttlMs = SESSION_TTL_MS): Promise<Session> {
   const token = randomBytes(32).toString("hex");
-  const sessions = await readSessions();
-  const session: Session = { token, userId, createdAt: Date.now(), expiresAt: Date.now() + SESSION_TTL_MS };
-  sessions.push(session);
-  await writeSessions(sessions.filter((s) => s.expiresAt > Date.now()));
+  const session: Session = { id: token, token, userId, createdAt: Date.now(), expiresAt: Date.now() + ttlMs };
+  // Insert instead of read-all/write-all so a concurrent sign-in cannot
+  // overwrite another student's session.
+  await getStore().insert<Session>(sessionsCollection(), session);
   return session;
 }
 
 export async function destroySession(token: string): Promise<void> {
+  await getStore().remove(sessionsCollection(), token);
+}
+
+export async function destroyUserSessions(userId: string): Promise<void> {
   const sessions = await readSessions();
-  await writeSessions(sessions.filter((s) => s.token !== token));
+  for (const s of sessions.filter((x) => x.userId === userId)) {
+    await getStore().remove(sessionsCollection(), s.id);
+  }
 }
 
 export async function getSessionUser(token: string | undefined): Promise<User | null> {
@@ -54,6 +73,17 @@ export function sanitizeUser(u: User): User {
   return rest as User;
 }
 
+export async function countAdmins(): Promise<number> {
+  const users = await getStore().read<User>("users");
+  return users.filter((u) => u.role === "admin").length;
+}
+
+export async function findUserByEmail(email: string): Promise<User | null> {
+  const users = await getStore().read<User>("users");
+  const e = email.trim().toLowerCase();
+  return users.find((u) => u.email?.toLowerCase() === e) ?? null;
+}
+
 export async function registerUser(input: { name: string; email?: string; password: string; consentGiven: boolean; role?: Role }): Promise<{ user?: User; error?: string }> {
   if (!input.name?.trim()) return { error: "Name is required." };
   if (!input.password || input.password.length < 8) return { error: "Password must be at least 8 characters." };
@@ -63,13 +93,34 @@ export async function registerUser(input: { name: string; email?: string; passwo
   const email = input.email?.trim().toLowerCase();
   if (email && users.some((u) => u.email?.toLowerCase() === email)) return { error: "An account with this email already exists." };
   const salt = randomBytes(16).toString("hex");
-  // first user becomes admin? No — keep least privilege; admin must be granted. We seed an admin separately.
+  // Students only here. Administrators are created through the one-time,
+  // setup-key protected bootstrap route (never through public registration).
   const user: User = {
-    id: newId("u-"), name: input.name.trim(), email, role: input.role ?? "student",
+    id: newId("u-"), name: input.name.trim(), email, role: "student",
     createdAt: new Date().toISOString(), consentGivenAt: new Date().toISOString(),
     passwordSalt: salt, passwordHash: hashPassword(input.password, salt),
   };
   await store.insert<User>("users", user);
+  return { user: sanitizeUser(user) };
+}
+
+/** One-time administrator bootstrap. Caller must have verified ADMIN_SETUP_KEY. */
+export async function createAdmin(input: { name: string; email: string; password: string }): Promise<{ user?: User; error?: string }> {
+  const name = input.name?.trim();
+  const email = input.email?.trim().toLowerCase();
+  if (!name) return { error: "Name is required." };
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: "A valid email is required." };
+  if (!input.password || input.password.length < 10) return { error: "Admin password must be at least 10 characters." };
+  if ((await countAdmins()) > 0) return { error: "An administrator already exists. Sign in instead." };
+  if (await findUserByEmail(email)) return { error: "An account with this email already exists." };
+
+  const salt = randomBytes(16).toString("hex");
+  const user: User = {
+    id: newId("u-"), name, email, role: "admin",
+    createdAt: new Date().toISOString(), consentGivenAt: new Date().toISOString(),
+    passwordSalt: salt, passwordHash: hashPassword(input.password, salt),
+  };
+  await getStore().insert<User>("users", user);
   return { user: sanitizeUser(user) };
 }
 
@@ -85,8 +136,7 @@ export async function loginUser(email: string, password: string): Promise<{ user
 export async function deleteUserData(userId: string): Promise<void> {
   const store = getStore();
   await store.remove("users", userId);
-  const sessions = await readSessions();
-  await writeSessions(sessions.filter((s) => s.userId !== userId));
+  await destroyUserSessions(userId);
   // delete user-owned documents
   const docs = await store.read<{ id: string; uploadedBy?: string }>("documents");
   for (const d of docs.filter((d) => d.uploadedBy === userId)) await store.remove("documents", d.id);
@@ -95,7 +145,9 @@ export async function deleteUserData(userId: string): Promise<void> {
 export async function exportUserData(userId: string): Promise<unknown> {
   const store = getStore();
   const users = await store.read<User>("users");
-  const user = sanitizeUser(users.find((u) => u.id === userId)!);
+  const raw = users.find((u) => u.id === userId);
+  if (!raw) return { error: "Not found" };
+  const user = sanitizeUser(raw);
   const docs = (await store.read<{ id: string; uploadedBy?: string }>("documents")).filter((d) => d.uploadedBy === userId);
   return { user, documents: docs, exportedAt: new Date().toISOString() };
 }
@@ -108,6 +160,8 @@ export function sessionCookieOptions(maxAgeMs = SESSION_TTL_MS) {
     path: "/", maxAge: Math.floor(maxAgeMs / 1000),
   };
 }
+
+export function adminSessionCookieOptions() { return sessionCookieOptions(ADMIN_SESSION_TTL_MS); }
 
 export async function isAdmin(token: string | undefined): Promise<boolean> {
   const u = await getSessionUser(token);

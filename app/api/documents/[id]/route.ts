@@ -3,6 +3,7 @@ import { getStore, newId } from "@/lib/store";
 import { validateUpload, extractDocumentText, buildChunks, DOC_KINDS, publicDocument } from "@/lib/docs";
 import { persistFile, readStoredFile, removeStoredFile } from "@/lib/storage";
 import { requireAdmin } from "@/lib/admin-guard";
+import { isCourseReadingKind } from "@/lib/course-source";
 import { SUBJECTS } from "@/lib/content";
 import { LANGS } from "@/lib/types";
 import type { UploadedDocument, DocKind } from "@/lib/types";
@@ -33,7 +34,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const { id } = await params;
 
   const patch = await req.json().catch(() => ({}));
-  const allowed: (keyof UploadedDocument)[] = ["title", "kind", "academicYear", "subjectId", "chapter", "language", "status", "reviewedByAdmin", "paperYear", "examName"];
+  const allowed: (keyof UploadedDocument)[] = ["title", "kind", "academicYear", "subjectId", "chapter", "language", "status", "reviewedByAdmin", "paperYear", "examName", "courseVisible"];
   const safe: Partial<UploadedDocument> = {};
   for (const k of allowed) if (k in patch) (safe as Record<string, unknown>)[k] = patch[k];
 
@@ -42,6 +43,24 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (safe.language && !(LANGS as string[]).includes(safe.language)) return NextResponse.json({ error: "Unknown language." }, { status: 400 });
   if (safe.academicYear && !/^\d{4}-\d{4}$/.test(safe.academicYear)) return NextResponse.json({ error: "Academic year must look like 2025-2026." }, { status: 400 });
   if (safe.status && !["uploaded", "processing", "processed", "needs-review", "failed"].includes(safe.status)) return NextResponse.json({ error: "Invalid status." }, { status: 400 });
+  if ("courseVisible" in safe && typeof safe.courseVisible !== "boolean") return NextResponse.json({ error: "courseVisible must be true or false." }, { status: 400 });
+
+  // Empty strings from the edit form mean "remove this assignment".
+  if ("subjectId" in patch) safe.subjectId = typeof patch.subjectId === "string" && patch.subjectId.trim() ? patch.subjectId.trim() as UploadedDocument["subjectId"] : undefined;
+  if ("chapter" in patch) safe.chapter = typeof patch.chapter === "string" && patch.chapter.trim() ? patch.chapter.trim().slice(0, 160) : undefined;
+  if ("title" in patch) {
+    const title = typeof patch.title === "string" ? patch.title.trim().slice(0, 200) : "";
+    if (!title) return NextResponse.json({ error: "Title cannot be empty." }, { status: 400 });
+    safe.title = title;
+  }
+
+  const docs = await getStore().read<UploadedDocument>("documents");
+  const existing = docs.find((d) => d.id === id);
+  if (!existing) return NextResponse.json({ error: "Document not found." }, { status: 404 });
+  const next = { ...existing, ...safe };
+  if (isCourseReadingKind(next.kind) && !next.subjectId) {
+    return NextResponse.json({ error: "Choose a subject before marking this as textbook, workbook, syllabus or notebook material." }, { status: 400 });
+  }
 
   safe.updatedAt = new Date().toISOString();
   const updated = await getStore().update<UploadedDocument>("documents", id, safe);

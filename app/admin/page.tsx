@@ -7,6 +7,7 @@ import { SUBJECTS } from "@/lib/content";
 import type { DocKind, DocStatus } from "@/lib/types";
 
 const KINDS: DocKind[] = ["textbook", "syllabus", "workbook", "notebook", "previous-paper", "answer-key", "marking-scheme", "model-paper", "diagram", "other"];
+const COURSE_KINDS = new Set<DocKind>(["textbook", "workbook", "syllabus", "notebook"]);
 const LANGUAGES = [
   { id: "en", label: "English" }, { id: "te", label: "తెలుగు (Telugu)" },
   { id: "hi", label: "हिन्दी (Hindi)" }, { id: "ur", label: "اردو (Urdu)" },
@@ -16,7 +17,7 @@ interface DocMeta {
   id: string; title: string; kind: DocKind; academicYear: string; subjectId?: string; chapter?: string;
   language: string; originalName: string; mimeType: string; sizeBytes: number; status: DocStatus;
   extractionNote?: string; paperYear?: string; examName?: string; createdAt: string; updatedAt: string;
-  reviewedByAdmin?: boolean; chunkCount: number; hasFile: boolean;
+  reviewedByAdmin?: boolean; chunkCount: number; hasFile: boolean; courseVisible?: boolean;
 }
 
 interface SetupStatus {
@@ -135,18 +136,28 @@ function LoginForm({ onError, onDone }: { onError: (e: string | null) => void; o
 function SetupForm({ setup, onError, onDone }: { setup: SetupStatus | null; onError: (e: string | null) => void; onDone: () => Promise<void> }) {
   const [name, setName] = useState(""); const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [confirm, setConfirm] = useState("");
   const [setupKey, setSetupKey] = useState(""); const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   if (setup && !setup.setupAvailable) {
     return (
       <div className="space-y-3 text-sm">
         <Alert tone="warning">
-          First-admin setup is locked because <code>ADMIN_SETUP_KEY</code> is not configured on this server.
+          First-admin setup is locked because an administrator already exists.
         </Alert>
-        <p className="text-slate-600">Add the variable in your hosting dashboard (Vercel → Project → Settings → Environment Variables) and redeploy:</p>
-        <pre className="overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">ADMIN_SETUP_KEY=choose-a-long-random-secret{"\n"}DATABASE_URL=postgres://…{"\n"}BLOB_READ_WRITE_TOKEN=vercel_blob_rw_…</pre>
-        <p className="text-slate-500">Then reload this page. The key is only used once to create the first admin; it is never stored in the browser.</p>
+        <p className="text-slate-600">Reload the page and sign in with the administrator email and password.</p>
       </div>
     );
+  }
+
+  function generatePassword() {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*";
+    const values = new Uint32Array(20);
+    crypto.getRandomValues(values);
+    const next = Array.from(values, (n) => chars[n % chars.length]).join("");
+    setPassword(next);
+    setConfirm(next);
+    setShowPassword(true);
+    onError(null);
   }
 
   async function submit(e: React.FormEvent) {
@@ -170,13 +181,32 @@ function SetupForm({ setup, onError, onDone }: { setup: SetupStatus | null; onEr
 
   return (
     <form onSubmit={submit} className="space-y-3">
-      {setup?.localBootstrap && <Alert tone="info">Local development mode: no setup key is required on localhost. In production, <code>ADMIN_SETUP_KEY</code> is mandatory.</Alert>}
+      {setup && !setup.keyConfigured && (
+        <Alert tone="warning">
+          <strong>No ADMIN_SETUP_KEY is configured.</strong> The first person to open this page can create the administrator. Create your account now; after that this setup page is permanently locked. You can also set <code>ADMIN_SETUP_KEY</code> in your hosting dashboard and redeploy to require the key.
+        </Alert>
+      )}
+      {setup?.localBootstrap && <Alert tone="info">Local development mode: no setup key is required on localhost.</Alert>}
       <Field label="Your name" value={name} onChange={setName} autoComplete="name" />
       <Field label="Admin email" type="email" value={email} onChange={setEmail} autoComplete="username" />
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Password (10+ characters)" type="password" value={password} onChange={setPassword} autoComplete="new-password" />
-        <Field label="Confirm password" type="password" value={confirm} onChange={setConfirm} autoComplete="new-password" />
+        <Field label="Password (10+ characters)" type={showPassword ? "text" : "password"} value={password} onChange={setPassword} autoComplete="new-password" />
+        <Field label="Confirm password" type={showPassword ? "text" : "password"} value={confirm} onChange={setConfirm} autoComplete="new-password" />
       </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <button type="button" onClick={generatePassword} className="font-semibold text-brand-700 underline">Generate a strong random password</button>
+        <label className="flex items-center gap-1.5 text-slate-600">
+          <input type="checkbox" checked={showPassword} onChange={(e) => setShowPassword(e.target.checked)} className="h-4 w-4" />
+          Show password
+        </label>
+      </div>
+      {showPassword && password && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+          <p className="font-semibold">Copy this password now</p>
+          <code className="mt-1 block break-all rounded-lg bg-white px-2 py-1.5 font-mono text-xs">{password}</code>
+          <p className="mt-1 text-xs">It is not shown anywhere else. Store it in a password manager.</p>
+        </div>
+      )}
       {setup?.keyConfigured && <Field label="ADMIN_SETUP_KEY (from server environment)" type="password" value={setupKey} onChange={setSetupKey} autoComplete="off" />}
       <Button type="submit" disabled={busy} className="w-full">{busy ? "Creating administrator…" : "Create administrator & sign in"}</Button>
       <p className="text-xs text-slate-500">Passwords are hashed with scrypt. The session cookie is httpOnly; the setup key is compared on the server only.</p>
@@ -221,6 +251,7 @@ function AdminConsole({ user, onLogout }: { user: { name: string; email?: string
 
   const processed = docs.filter((d) => d.status === "processed").length;
   const review = docs.filter((d) => d.status === "needs-review").length;
+  const published = docs.filter((d) => !!d.subjectId && d.courseVisible !== false && d.status === "processed" && COURSE_KINDS.has(d.kind)).length;
   const chunks = docs.reduce((a, d) => a + (d.chunkCount || 0), 0);
 
   return (
@@ -229,7 +260,7 @@ function AdminConsole({ user, onLogout }: { user: { name: string; email?: string
         <div>
           <p className="text-xs font-semibold uppercase tracking-wide text-brand-600">Back2Books · Admin</p>
           <h1 className="mt-0.5 text-2xl font-bold">Content &amp; AI knowledge base</h1>
-          <p className="mt-1 text-sm text-slate-600">Signed in as <span className="font-medium text-slate-800">{user.name}</span>{user.email ? ` (${user.email})` : ""}. Uploads become searchable for the AI Personal Teacher.</p>
+          <p className="mt-1 text-sm text-slate-600">Signed in as <span className="font-medium text-slate-800">{user.name}</span>{user.email ? ` (${user.email})` : ""}. Uploads are searchable by the AI teacher and appear in the assigned subject course.</p>
         </div>
         <div className="flex gap-2">
           <Link href="/"><Button variant="ghost">View app</Button></Link>
@@ -245,9 +276,10 @@ function AdminConsole({ user, onLogout }: { user: { name: string; email?: string
 
       {notice && <Alert tone={notice.tone === "error" ? "error" : notice.tone === "success" ? "success" : "info"} onClose={() => setNotice(null)}>{notice.text}</Alert>}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Stat label="Documents" value={docs.length} hint="official + reference material" />
         <Stat label="Indexed" value={processed} hint="searchable by the AI" tone="green" />
+        <Stat label="In course" value={published} hint="published to a subject" tone="green" />
         <Stat label="Needs review" value={review} hint="text could not be extracted" tone="amber" />
         <Stat label="Knowledge chunks" value={chunks} hint="retrieval units with embeddings" tone="blue" />
       </div>
@@ -308,6 +340,7 @@ function UploadPanel({ onUploaded, onError, onAuthExpired }: { onUploaded: (msg:
   const [academicYear, setAcademicYear] = useState("2025-2026");
   const [subjectId, setSubjectId] = useState("");
   const [chapter, setChapter] = useState("");
+  const [courseVisible, setCourseVisible] = useState(true);
   const [language, setLanguage] = useState("en");
   const [title, setTitle] = useState("");
   const [paperYear, setPaperYear] = useState("");
@@ -332,6 +365,10 @@ function UploadPanel({ onUploaded, onError, onAuthExpired }: { onUploaded: (msg:
 
   function upload() {
     if (!file) { setLocalError("Choose a file first."); return; }
+    if (COURSE_KINDS.has(kind) && !subjectId) {
+      setLocalError("Choose the subject for this textbook/workbook/syllabus. That is how it appears in the student course.");
+      return;
+    }
     setLocalError(null); setBusy(true); setProgress(0);
     const fd = new FormData();
     fd.append("file", file);
@@ -339,6 +376,7 @@ function UploadPanel({ onUploaded, onError, onAuthExpired }: { onUploaded: (msg:
     fd.append("academicYear", academicYear);
     if (subjectId) fd.append("subjectId", subjectId);
     if (chapter) fd.append("chapter", chapter);
+    fd.append("courseVisible", String(courseVisible));
     fd.append("language", language);
     fd.append("title", title || file.name);
     if (paperYear) fd.append("paperYear", paperYear);
@@ -373,7 +411,7 @@ function UploadPanel({ onUploaded, onError, onAuthExpired }: { onUploaded: (msg:
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="text-lg font-bold">Upload official material</h2>
-          <p className="mt-1 text-sm text-slate-600">PDF, image (OCR), TXT, MD or CSV · max 25 MB. Stored persistently and indexed for the AI teacher.</p>
+          <p className="mt-1 text-sm text-slate-600">PDF, image (OCR), TXT, MD or CSV · max 25 MB. Stored persistently, indexed for the AI teacher, and shown in the subject course when a subject is assigned.</p>
         </div>
         <Badge tone="blue">Admin only</Badge>
       </div>
@@ -400,12 +438,31 @@ function UploadPanel({ onUploaded, onError, onAuthExpired }: { onUploaded: (msg:
         <Select label="Document type" value={kind} onChange={(v) => setKind(v as DocKind)} options={KINDS.map((k) => ({ value: k, label: k.replace(/-/g, " ") }))} />
         <Field label="Title" value={title} onChange={setTitle} placeholder="e.g. Class 10 Maths Textbook — Chapter 1" />
         <Field label="Academic year" value={academicYear} onChange={setAcademicYear} placeholder="2025-2026" />
-        <Select label="Subject (optional)" value={subjectId} onChange={setSubjectId} options={[{ value: "", label: "— none —" }, ...SUBJECTS.map((s) => ({ value: s.id, label: s.name.en }))]} />
+        <Select label="Subject (optional)" value={subjectId} onChange={setSubjectId} options={[{ value: "", label: "- none -" }, ...SUBJECTS.map((s) => ({ value: s.id, label: s.name.en }))]} />
         <Field label="Chapter (optional)" value={chapter} onChange={setChapter} placeholder="e.g. Real Numbers" />
         <Select label="Language" value={language} onChange={setLanguage} options={LANGUAGES.map((l) => ({ value: l.id, label: l.label }))} />
         {isPaper && <Field label="Paper year" value={paperYear} onChange={setPaperYear} placeholder="e.g. 2024" />}
         {isPaper && <Field label="Exam name (optional)" value={examName} onChange={setExamName} placeholder="e.g. SSC Public Examination" />}
       </div>
+
+      {COURSE_KINDS.has(kind) && (
+        <div className="mt-3 rounded-xl border border-green-200 bg-green-50 p-3 text-sm text-green-950">
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              checked={courseVisible}
+              onChange={(e) => setCourseVisible(e.target.checked)}
+              className="mt-1 h-4 w-4 accent-green-700"
+            />
+            <span>
+              <span className="font-semibold">Show this material in the student course reader</span>
+              <span className="mt-1 block text-xs text-green-800">
+                Choose a subject above. The extracted text appears under “Official uploads” on that subject&apos;s page, with the document name and page numbers. If you leave Chapter blank, the whole file becomes one reading unit.
+              </span>
+            </span>
+          </label>
+        </div>
+      )}
 
       {localError && <Alert tone="error">{localError}</Alert>}
 
@@ -430,15 +487,32 @@ function UploadPanel({ onUploaded, onError, onAuthExpired }: { onUploaded: (msg:
 
 function DocRow({ doc, onChanged }: { doc: DocMeta; onChanged: (msg: string, err?: string) => void }) {
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState(doc.title);
+  const [editKind, setEditKind] = useState<DocKind>(doc.kind);
+  const [editSubject, setEditSubject] = useState(doc.subjectId ?? "");
+  const [editChapter, setEditChapter] = useState(doc.chapter ?? "");
+  const [editCourseVisible, setEditCourseVisible] = useState(doc.courseVisible !== false);
   const replaceRef = useRef<HTMLInputElement>(null);
 
-  async function patch(p: Record<string, unknown>) {
+  function startEdit() {
+    setEditTitle(doc.title);
+    setEditKind(doc.kind);
+    setEditSubject(doc.subjectId ?? "");
+    setEditChapter(doc.chapter ?? "");
+    setEditCourseVisible(doc.courseVisible !== false);
+    setEditing(true);
+  }
+
+  async function patch(p: Record<string, unknown>): Promise<boolean> {
     setBusy(true);
     try {
       const res = await fetch(`/api/documents/${doc.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) });
       const d = await res.json();
-      if (!res.ok) onChanged("", d.error ?? "Update failed."); else onChanged("Document updated.");
-    } catch { onChanged("", "Network error."); } finally { setBusy(false); }
+      if (!res.ok) { onChanged("", d.error ?? "Update failed."); return false; }
+      onChanged("Document updated.");
+      return true;
+    } catch { onChanged("", "Network error."); return false; } finally { setBusy(false); }
   }
 
   async function remove() {
@@ -472,6 +546,8 @@ function DocRow({ doc, onChanged }: { doc: DocMeta; onChanged: (msg: string, err
   }
 
   const statusTone = doc.status === "processed" ? "green" : doc.status === "failed" ? "red" : "amber";
+  const inCourse = !!doc.subjectId && doc.courseVisible !== false && doc.status === "processed" && COURSE_KINDS.has(doc.kind);
+  const subjectName = SUBJECTS.find((s) => s.id === doc.subjectId)?.name.en;
   return (
     <div className="rounded-xl border border-slate-200 p-3 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -487,14 +563,21 @@ function DocRow({ doc, onChanged }: { doc: DocMeta; onChanged: (msg: string, err
           <Badge tone={statusTone}>{doc.status}</Badge>
           {doc.reviewedByAdmin ? <Badge tone="green">reviewed</Badge> : <Badge tone="amber">unreviewed</Badge>}
           <Badge tone="blue">{doc.chunkCount} chunks</Badge>
+          {inCourse ? <Badge tone="green">in course</Badge> : COURSE_KINDS.has(doc.kind) ? <Badge tone="amber">not in course</Badge> : null}
         </div>
       </div>
 
       {doc.extractionNote && <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-800">⚠ {doc.extractionNote}</p>}
 
       <div className="mt-2 flex flex-wrap gap-2">
+        {inCourse && (
+          <Link className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700" href={`/subjects/${doc.subjectId}`}>
+            Open {subjectName} course →
+          </Link>
+        )}
         {doc.hasFile && <a className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-200" href={`/api/documents/${doc.id}/file`} target="_blank" rel="noreferrer">View</a>}
         {doc.hasFile && <a className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-200" href={`/api/documents/${doc.id}/file?download=1`}>Download</a>}
+        <button className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-200 disabled:opacity-50" disabled={busy} onClick={startEdit}>Edit details</button>
         <button className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-200 disabled:opacity-50" disabled={busy} onClick={() => void reprocess()}>Reprocess</button>
         <button className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-200 disabled:opacity-50" disabled={busy} onClick={() => replaceRef.current?.click()}>Replace file</button>
         <input ref={replaceRef} type="file" className="sr-only" accept=".pdf,.png,.jpg,.jpeg,.webp,.tiff,.heic,.txt,.md,.csv" onChange={(e) => void replace(e.target.files?.[0])} />
@@ -502,6 +585,43 @@ function DocRow({ doc, onChanged }: { doc: DocMeta; onChanged: (msg: string, err
         {doc.reviewedByAdmin && <button className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50" disabled={busy} onClick={() => void patch({ reviewedByAdmin: false })}>Needs review</button>}
         <button className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50" disabled={busy} onClick={() => void remove()}>Delete</button>
       </div>
+
+      {editing && (
+        <div className="mt-3 rounded-xl border border-brand-200 bg-brand-50/50 p-3">
+          <p className="text-sm font-semibold text-slate-900">Edit document details</p>
+          <p className="mt-1 text-xs text-slate-600">Assigning a subject and chapter is what publishes this material to the student course reader.</p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <Field label="Title" value={editTitle} onChange={setEditTitle} />
+            <Select label="Document type" value={editKind} onChange={(v) => setEditKind(v as DocKind)} options={KINDS.map((k) => ({ value: k, label: k.replace(/-/g, " ") }))} />
+            <Select label="Subject" value={editSubject} onChange={setEditSubject} options={[{ value: "", label: "- none -" }, ...SUBJECTS.map((s) => ({ value: s.id, label: s.name.en }))]} />
+            <Field label="Chapter" value={editChapter} onChange={setEditChapter} placeholder="e.g. Real Numbers" />
+          </div>
+          <label className="mt-3 flex items-start gap-2 text-sm text-slate-800">
+            <input type="checkbox" checked={editCourseVisible} onChange={(e) => setEditCourseVisible(e.target.checked)} className="mt-1 h-4 w-4 accent-green-700" />
+            <span>Show this material in the student course reader</span>
+          </label>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              disabled={busy}
+              onClick={async () => {
+                if (!editSubject) { onChanged("", "Choose a subject before publishing this document to a course."); return; }
+                const ok = await patch({
+                  title: editTitle,
+                  kind: editKind,
+                  subjectId: editSubject,
+                  chapter: editChapter,
+                  courseVisible: editCourseVisible,
+                });
+                if (ok) setEditing(false);
+              }}
+            >
+              Save & publish
+            </Button>
+            <Button variant="ghost" disabled={busy} onClick={() => setEditing(false)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+
       {busy && <p className="mt-2 text-xs text-slate-500">Working…</p>}
     </div>
   );

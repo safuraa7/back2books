@@ -3,6 +3,7 @@ import { getStore, newId } from "@/lib/store";
 import { validateUpload, extractDocumentText, buildChunks, DOC_KINDS, publicDocument } from "@/lib/docs";
 import { persistFile, durableStorageConfigured } from "@/lib/storage";
 import { requireAdmin } from "@/lib/admin-guard";
+import { isCourseReadingKind } from "@/lib/course-source";
 import { rateLimit } from "@/lib/ratelimit";
 import { ACADEMIC_YEAR_DEFAULT, BOARD_DEFAULT, SUBJECTS } from "@/lib/content";
 import { LANGS } from "@/lib/types";
@@ -51,6 +52,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unknown subject." }, { status: 400 });
   }
   const subjectId = subjectIdRaw as SubjectCode | undefined;
+  const courseVisible = form.get("courseVisible")?.toString() !== "false";
+
+  if (isCourseReadingKind(kind) && !subjectId) {
+    return NextResponse.json({
+      error: "Choose the subject for this textbook/workbook/syllabus so it can appear in that course.",
+      code: "SUBJECT_REQUIRED",
+    }, { status: 400 });
+  }
 
   const languageRaw = form.get("language")?.toString() || "en";
   const language = (LANGS as string[]).includes(languageRaw) ? (languageRaw as Lang) : "en";
@@ -97,6 +106,7 @@ export async function POST(req: NextRequest) {
     extractedText: text.slice(0, 500_000), chunks, paperYear, examName,
     uploadedBy: auth.user.id,
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), reviewedByAdmin: false,
+    courseVisible,
   };
 
   try {
@@ -115,6 +125,13 @@ export async function POST(req: NextRequest) {
     meta: { kind, academicYear, subjectId, chunks: chunks.length },
   });
 
+  const subjectName = SUBJECTS.find((s) => s.id === subjectId)?.name.en;
+  const courseNote = subjectId && courseVisible && status === "processed"
+    ? ` It is now visible in the ${subjectName} course under “Official uploads”.`
+    : subjectId && !courseVisible
+      ? ` It is assigned to ${subjectName} but hidden from the course reader.`
+      : "";
+
   return NextResponse.json({
     ok: true,
     document: publicDocument(doc),
@@ -122,7 +139,7 @@ export async function POST(req: NextRequest) {
     chunkCount: chunks.length,
     note: extractionNote,
     message: status === "processed"
-      ? `Uploaded and indexed. ${chunks.length} searchable chunks are now available to the AI teacher.`
+      ? `Uploaded and indexed. ${chunks.length} searchable chunks are now available to the AI teacher.${courseNote}`
       : "File stored, but little text was extracted. Review it in the library.",
   });
 }

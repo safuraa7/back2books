@@ -386,6 +386,50 @@ export interface UploadedDocument {
   updatedAt: string;
   /** set when admin has reviewed AI-extracted info */
   reviewedByAdmin?: boolean;
+  /** show this subject-assigned material in the student course reader */
+  courseVisible?: boolean;
+}
+
+// ---------------- Official course reading material ----------------
+
+/** One readable page/section taken directly from an uploaded document. */
+export interface OfficialSection {
+  documentId: string;
+  documentTitle: string;
+  page?: string;
+  text: string;
+}
+
+export interface OfficialDocumentSummary {
+  id: string;
+  title: string;
+  kind: DocKind;
+  language: string;
+  pageCount: number;
+  charCount: number;
+  updatedAt: string;
+}
+
+export interface OfficialChapterSummary {
+  id: string;
+  subjectId: SubjectCode;
+  number: number;
+  title: string;
+  /** links this upload to a built-in chapter when the titles match */
+  starterChapterId?: string;
+  documentCount: number;
+  sectionCount: number;
+  charCount: number;
+  preview: string;
+  updatedAt: string;
+}
+
+export interface OfficialChapter extends OfficialChapterSummary {
+  documents: OfficialDocumentSummary[];
+  sections: OfficialSection[];
+  /** true when the reader was capped to keep the page fast */
+  truncated: boolean;
+  note?: string;
 }
 
 // ---------------- Previous-year paper analysis ----------------

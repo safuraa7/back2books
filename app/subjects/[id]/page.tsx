@@ -9,7 +9,7 @@ import { Card, Badge, Button } from "@/components/ui";
 import { useSettings } from "@/lib/settings";
 import { loc } from "@/lib/i18n";
 import { loadProgress } from "@/lib/progress";
-import type { SubjectCode } from "@/lib/types";
+import type { OfficialChapterSummary, SubjectCode } from "@/lib/types";
 
 export default function SubjectPage() {
   const params = useParams<{ id: string }>();
@@ -19,6 +19,8 @@ export default function SubjectPage() {
   const chapters = useMemo(() => chaptersFor(subjectId), [subjectId]);
   const theme = COURSE_THEME[subjectId] ?? COURSE_THEME.maths;
   const [completed, setCompleted] = useState<string[]>([]);
+  const [official, setOfficial] = useState<OfficialChapterSummary[]>([]);
+  const [officialLoading, setOfficialLoading] = useState(true);
 
   useEffect(() => {
     setCompleted(loadProgress().completedChapters);
@@ -26,6 +28,17 @@ export default function SubjectPage() {
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setOfficialLoading(true);
+    fetch(`/api/course-content?subject=${encodeURIComponent(subjectId)}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => { if (!cancelled && Array.isArray(d.officialChapters)) setOfficial(d.officialChapters); })
+      .catch(() => { if (!cancelled) setOfficial([]); })
+      .finally(() => { if (!cancelled) setOfficialLoading(false); });
+    return () => { cancelled = true; };
+  }, [subjectId]);
 
   if (!subject) {
     return (
@@ -40,6 +53,9 @@ export default function SubjectPage() {
   const pct = chapters.length ? (done / chapters.length) * 100 : 0;
   const totalLessons = chapters.reduce((a, c) => a + c.topics.reduce((b, t) => b + t.lessons.length, 0), 0);
   const next = chapters.find((c) => !completed.includes(c.id)) ?? chapters[0];
+  const officialForStarter = new Map(
+    official.filter((o) => o.starterChapterId).map((o) => [o.starterChapterId as string, o]),
+  );
 
   return (
     <div className="space-y-6">
@@ -54,6 +70,7 @@ export default function SubjectPage() {
             <div className="mt-4 flex flex-wrap gap-2 text-sm text-white/90">
               <span className="rounded-full bg-white/15 px-3 py-1">{chapters.length} chapters</span>
               <span className="rounded-full bg-white/15 px-3 py-1">{totalLessons} lessons</span>
+              {official.length > 0 && <span className="rounded-full bg-green-400/30 px-3 py-1 font-semibold">{official.length} official upload{official.length === 1 ? "" : "s"}</span>}
               <span className="rounded-full bg-white/15 px-3 py-1">4 languages</span>
             </div>
           </div>
@@ -73,11 +90,55 @@ export default function SubjectPage() {
         </div>
       </section>
 
+      {(officialLoading || official.length > 0) && (
+        <section className="rounded-3xl border border-green-200 bg-green-50/70 p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-green-700">Official uploads</p>
+              <h2 className="mt-1 text-xl font-bold text-green-950">Material uploaded for this course</h2>
+              <p className="mt-1 max-w-3xl text-sm text-green-900">
+                These pages come from files an administrator uploaded. They are the primary source for this subject and are shown with their original page numbers.
+              </p>
+            </div>
+            <Badge tone="green">{officialLoading ? "checking…" : `${official.length} published`}</Badge>
+          </div>
+
+          {officialLoading ? (
+            <div className="mt-4 grid gap-3 md:grid-cols-2">
+              {[0, 1].map((i) => <div key={i} className="h-28 animate-pulse rounded-2xl bg-green-100/70" />)}
+            </div>
+          ) : (
+            <div className="mt-4 grid gap-3 md:grid-cols-2">
+              {official.map((o) => {
+                const starter = o.starterChapterId ? chapters.find((c) => c.id === o.starterChapterId) : undefined;
+                return (
+                  <Link key={o.id} href={o.starterChapterId ? `/learn/${subject.id}/${o.starterChapterId}` : `/learn/${subject.id}/${o.id}`} className="block">
+                    <div className="flex h-full flex-col rounded-2xl border border-green-200 bg-white p-4 transition hover:-translate-y-0.5 hover:shadow-md">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="font-bold text-slate-900">{o.number ? `${o.number}. ` : ""}{o.title}</p>
+                        <Badge tone="green">official</Badge>
+                      </div>
+                      {o.preview && <p className="mt-2 line-clamp-3 text-sm text-slate-600">{o.preview}</p>}
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        <Badge tone="slate">{o.documentCount} file{o.documentCount === 1 ? "" : "s"}</Badge>
+                        <Badge tone="blue">{o.sectionCount} page{o.sectionCount === 1 ? "" : "s"}/sections</Badge>
+                        {starter && <Badge tone="purple">merged into “{starter.title.en}”</Badge>}
+                      </div>
+                      <p className="mt-3 text-sm font-semibold text-green-700">Read the official pages →</p>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <section>
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xl font-bold">Course content</h2>
-            <span className="text-xs text-slate-500">Starter lessons · replace with official uploads</span>
+            <span className="text-xs text-slate-500">{official.length > 0 ? "Official readings + starter lessons" : "Starter lessons · add official uploads in Admin"}</span>
           </div>
           {chapters.length === 0 ? (
             <Card>
@@ -91,6 +152,7 @@ export default function SubjectPage() {
                 const lessons = c.topics.reduce((a, t) => a + t.lessons.length, 0);
                 const qs = c.topics.reduce((a, t) => a + t.lessons.reduce((b, l) => b + l.easyPractice.length + l.shortTest.length, 0), 0);
                 const isDone = completed.includes(c.id);
+                const officialMatch = officialForStarter.get(c.id);
                 const first = c.topics[0]?.lessons[0];
                 return (
                   <Link key={c.id} href={`/learn/${subject.id}/${c.id}`} className="block">
@@ -106,7 +168,7 @@ export default function SubjectPage() {
                             <div className="mt-2 flex flex-wrap gap-1.5">
                               <Badge tone={isDone ? "green" : "slate"}>{lessons} lesson{lessons === 1 ? "" : "s"}</Badge>
                               <Badge tone="blue">{qs} practice questions</Badge>
-                              <Badge tone="amber">starter</Badge>
+                              {officialMatch ? <Badge tone="green">official upload included</Badge> : <Badge tone="amber">starter</Badge>}
                             </div>
                           </div>
                         </div>

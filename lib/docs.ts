@@ -26,6 +26,7 @@ export function publicDocument(d: UploadedDocument) {
     status: d.status, extractionNote: d.extractionNote,
     paperYear: d.paperYear, examName: d.examName,
     createdAt: d.createdAt, updatedAt: d.updatedAt, reviewedByAdmin: d.reviewedByAdmin,
+    courseVisible: d.courseVisible !== false,
     chunkCount: d.chunks?.length ?? 0, hasFile: !!(d.storagePath || d.storageUrl),
   };
 }

@@ -11,8 +11,8 @@ async function status(req: NextRequest) {
   return {
     hasAdmin: admins > 0,
     adminCount: admins,
-    setupAvailable: admins === 0 && (keyConfigured || localBootstrapAllowed(req)),
-    requiresKey: !keyConfigured && admins === 0 ? !localBootstrapAllowed(req) : keyConfigured,
+    setupAvailable: admins === 0,
+    requiresKey: keyConfigured,
     keyConfigured,
     localBootstrap: admins === 0 && !keyConfigured && localBootstrapAllowed(req),
   };
@@ -39,12 +39,10 @@ export async function POST(req: NextRequest) {
     if (!supplied || !safeEqual(supplied, process.env.ADMIN_SETUP_KEY as string)) {
       return NextResponse.json({ error: "Invalid setup key." }, { status: 403 });
     }
-  } else if (!localBootstrapAllowed(req)) {
-    return NextResponse.json(
-      { error: "ADMIN_SETUP_KEY is not configured on the server. Set it in your environment (and redeploy) before creating the first administrator." },
-      { status: 503 },
-    );
   }
+  // When ADMIN_SETUP_KEY is not configured, the first visitor can claim the
+  // one-time setup. After this succeeds, countAdmins() > 0 locks the route.
+  // The form warns the administrator that setup is open until claimed.
 
   const r = await createAdmin({ name: body.name ?? "", email: body.email ?? "", password: body.password ?? "" });
   if (r.error || !r.user) return NextResponse.json({ error: r.error ?? "Could not create administrator." }, { status: 400 });

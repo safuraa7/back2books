@@ -8,6 +8,9 @@ export const dynamic = "force-dynamic";
 async function status(req: NextRequest) {
   const admins = await countAdmins();
   const keyConfigured = hasAdminSetupKey();
+  const onVercel = !!process.env.VERCEL;
+  const metadataReady = !onVercel || !!process.env.DATABASE_URL;
+  const filesReady = !onVercel || !!process.env.BLOB_READ_WRITE_TOKEN;
   return {
     hasAdmin: admins > 0,
     adminCount: admins,
@@ -15,6 +18,8 @@ async function status(req: NextRequest) {
     requiresKey: keyConfigured,
     keyConfigured,
     localBootstrap: admins === 0 && !keyConfigured && localBootstrapAllowed(req),
+    metadataReady,
+    filesReady,
   };
 }
 
@@ -32,6 +37,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "An administrator already exists. Please sign in." }, { status: 409 });
   }
 
+  if (process.env.VERCEL && !process.env.DATABASE_URL) {
+    return NextResponse.json({
+      error: "This deployment cannot save an administrator yet. Add DATABASE_URL (durable metadata) and BLOB_READ_WRITE_TOKEN (file storage) in Vercel → Project → Settings → Environment Variables, then redeploy.",
+      code: "NO_DATABASE",
+    }, { status: 503 });
+  }
+
   const body = await req.json().catch(() => ({}));
   const keyConfigured = hasAdminSetupKey();
   if (keyConfigured) {
@@ -44,7 +56,13 @@ export async function POST(req: NextRequest) {
   // one-time setup. After this succeeds, countAdmins() > 0 locks the route.
   // The form warns the administrator that setup is open until claimed.
 
-  const r = await createAdmin({ name: body.name ?? "", email: body.email ?? "", password: body.password ?? "" });
+  const r = await createAdmin({ name: body.name ?? "", email: body.email ?? "", password: body.password ?? "" }).catch(() => null);
+  if (!r) {
+    return NextResponse.json({
+      error: "The server could not save the administrator. Check DATABASE_URL and BLOB_READ_WRITE_TOKEN in your hosting environment, then redeploy.",
+      code: "STORAGE_UNAVAILABLE",
+    }, { status: 503 });
+  }
   if (r.error || !r.user) return NextResponse.json({ error: r.error ?? "Could not create administrator." }, { status: 400 });
 
   const session = await createSession(r.user.id, 7 * 24 * 60 * 60 * 1000);

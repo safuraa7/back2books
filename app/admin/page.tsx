@@ -22,6 +22,7 @@ interface DocMeta {
 
 interface SetupStatus {
   hasAdmin: boolean; adminCount: number; setupAvailable: boolean; requiresKey: boolean; keyConfigured: boolean; localBootstrap: boolean;
+  metadataReady: boolean; filesReady: boolean;
 }
 
 interface Me { authenticated: boolean; isAdmin: boolean; user: { id: string; name: string; email?: string; role: string } | null }
@@ -186,6 +187,16 @@ function SetupForm({ setup, onError, onDone }: { setup: SetupStatus | null; onEr
           <strong>No ADMIN_SETUP_KEY is configured.</strong> The first person to open this page can create the administrator. Create your account now; after that this setup page is permanently locked. You can also set <code>ADMIN_SETUP_KEY</code> in your hosting dashboard and redeploy to require the key.
         </Alert>
       )}
+      {setup && !setup.metadataReady && (
+        <Alert tone="error">
+          <strong>This deployment cannot save an administrator yet.</strong> Add <code>DATABASE_URL</code> (durable metadata) and <code>BLOB_READ_WRITE_TOKEN</code> (file storage) in Vercel → Project → Settings → Environment Variables, then redeploy. Setup is disabled until the database is configured.
+        </Alert>
+      )}
+      {setup && setup.metadataReady && !setup.filesReady && (
+        <Alert tone="warning">
+          <strong>File storage is not configured.</strong> You can create the administrator, but uploads will fail until <code>BLOB_READ_WRITE_TOKEN</code> is added in Vercel and the project is redeployed.
+        </Alert>
+      )}
       {setup?.localBootstrap && <Alert tone="info">Local development mode: no setup key is required on localhost.</Alert>}
       <Field label="Your name" value={name} onChange={setName} autoComplete="name" />
       <Field label="Admin email" type="email" value={email} onChange={setEmail} autoComplete="username" />
@@ -208,7 +219,7 @@ function SetupForm({ setup, onError, onDone }: { setup: SetupStatus | null; onEr
         </div>
       )}
       {setup?.keyConfigured && <Field label="ADMIN_SETUP_KEY (from server environment)" type="password" value={setupKey} onChange={setSetupKey} autoComplete="off" />}
-      <Button type="submit" disabled={busy} className="w-full">{busy ? "Creating administrator…" : "Create administrator & sign in"}</Button>
+      <Button type="submit" disabled={busy || (setup ? !setup.metadataReady : false)} className="w-full">{busy ? "Creating administrator…" : "Create administrator & sign in"}</Button>
       <p className="text-xs text-slate-500">Passwords are hashed with scrypt. The session cookie is httpOnly; the setup key is compared on the server only.</p>
     </form>
   );
